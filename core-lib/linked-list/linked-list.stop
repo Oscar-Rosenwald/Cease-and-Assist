@@ -1,44 +1,31 @@
-=== A linked list implementation which requires at least one element to be present. ===
-struct LinkedList<#A> {
+pub struct LinkedList<#A> {
 	sec value: A,
 	sec next: may ptr Self,
 }
 
 
-=== Construct a new `LinkedList` object with 1 element `value` ===
 %LinkedList<#A> | make :: value: A -> ptr LinkedList<A>:
 	heap list = LinkedList << value, next: void >>;
 	return list;
 
 
-===
-Returns the last element of the list.
-Since the list is not allowed to be empty, the last element is always valid.
-===
 mut LinkedList<#A> | last :: -> mut LinkedList<A>:
-	if self.next | isVoid:
-		return self;
+	if self.next | isvoid: return self;
 	return self.next | unvoid | last;
 
 
-=== Add `value` to the end of the list. Returns the list for chaining. ===
 mut LinkedList<#A> | append :: value: A -> Self:
 	new newValue = LinkedList | make value;
 	self | last | setField LinkedList=>next newValue;
 	return self;
 
 
-=== Add `value` to the beginning of the list. Return the list for chaining. ===
 ptr LinkedList<#A> |> prepend :: value: A -> Self:
 	new newNode = LinkedList | make value;
 	old newNode.next = self;
 	return newNode;
 
 
-===
-Returns a reference to the node whose value matches
-`value`, or `void` if none such exists.
-===
 mut LinkedList<#A> | find :: value: A -> may Self:
 	if self.value == value: return self;
 	if self.next | isVoid: return void;
@@ -59,29 +46,37 @@ mut LinkedList<#A> | update :: from to: A -> bool:
 	return true;
 
 
-ref LinkedList<#A> | locate :: value: A -> may Self:
-	if self.value == value: return self;
-	if self.next | isVoid: return void;
+ref LinkedList<#A> | doUntil :: operation: (value: A) => may #B -> may B:
+	self.next | ifvoid return operation $ << value: self.value >>;
+	new result = operation $ << value: self.value >>;
+	if result | isValue: return result;
+	return self.next | doUntil << value: operation >>;
+
+
+ref LinkedList<#A> | locate :: value: ref A -> may Self:
+	if self.value == *value: return self;
+	self.next | ifvoid: return void;
 	return self.next | locate value;
 
 
-ref LinkedList<#A> | contains :: value: A -> bool = self | locate | isValue;
+ref LinkedList<#A> | contains :: value: ref A -> bool = self | locate | isValue;
 
 
-ref LinkedList<#A> | forEach :: operation: (ref A) => err void: err void
+ref LinkedList<#A> | forEach :: operation: (element: ref A) => err void: err void
 	new current = self;
-	operation $ &current.value ?? "Operation vailed";
+	operation $ << element: &current.value >> ? "Operation vailed";
 	return while not (current.next | isvoid):
 		old current = current.next | unvoid;
-		loop operation $ &current.value ?? "Operation vailed";
+		loop operation $ << element: &current.value >> ? "Operation vailed";
 
 
 ref LinkedList<#A> | fold ::
 	base: #B,
-	accumulate: (newValue ref A, folded B) => err B
+	accumulate: (newValue: ref A, folded: B) => err B
 ->  err B:
-	new folded = accumulate(self.value, base) ?? "Fold failed";
+	new folded = accumulate(self.value, base) ? "Fold failed";
 	if self.next | isvoid: return folded;
 	return self.next
 	  | unvoid
 	  | fold accumulate folded;
+

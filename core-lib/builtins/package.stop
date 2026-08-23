@@ -13,6 +13,7 @@ type int;
 type float;
 type list<#A>;
 type range;
+=== type Program /\ ===
 type Program;
 type Type<#A>;
 type Field<#Parent>;
@@ -34,7 +35,9 @@ fn debugif;
 fn field;
 === #A | setField :: f: Field<A>, setTo: type-of-field -> old-field-value ===
 fn setField;
-=== may #A | nomaybe :: -> A ===
+=== may #A | unvoid :: -> A ===
 fn unvoid;
-=== may #A | isVoid :: -> bool ===
+=== may #A | isvoid :: -> bool ===
 fn isvoid;
+=== may #A | isValue :: -> bool ===
+fn isValue;

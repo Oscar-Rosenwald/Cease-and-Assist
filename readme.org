@@ -5,11 +5,11 @@ TODO: WHILE DEFINING THE CONTEXT-FREE GRAMMAR, A FEW RULES HAD TO BE CHANGED. UP
 Cease is an expression-driven language, meaning almost every semantic unit has a value, including what in
 other languages would be a value-less statement such as ~if~ or even ~use~ (package import). It is also a
 space-saving language, meaning it has a plethora of symbols and shortcuts which make learning the language
-difficult but, once mastered, make in turn parsing the code fast. To that end, Cease is also designed to be
-readable in an unfontified environment such as GitHub's PR review page or ~cat~ in the command line. Different
-concepts in Cease have distinct symbols, unlike most other languages where the ~.~ operator is extremely
-overloaded (~something.other~ could mean package import or field access or a method call and you wouldn't
-know; so in Cease ~a.b~ is a field data access whereas ~a:>b~ is a package->symbol call etc.).
+difficult but, once mastered, make in turn human-parsing of the code fast. To that end, Cease is also designed
+to be readable in an unfontified environment such as GitHub's PR review page or ~cat~ in the command line.
+Different concepts in Cease have distinct symbols, unlike most other languages where the ~.~ operator is
+extremely overloaded (~something.other~ could mean package import or field access or a method call and you
+wouldn't know; so in Cease ~a.b~ is a field data access whereas ~a:>b~ is a package->symbol call etc.).
 
 Cease has these major distinctions from other languages:
 
@@ -604,7 +604,8 @@ this, we put a class block at the beginning of the scope:
 #+begin_src cease-ts :exports code
   #A | somePipe :: ... // Pipe which works with absolutely any type
 
-  [A: _ToString] A | otherPipe :: ... // Pipe which works with any type which implements _ToString.
+  [A: _ToString]
+  A | otherPipe :: ... // Pipe which works with any type which implements _ToString.
 #+end_src
 
 Note ~#~ can be omitted in the class block.
@@ -1211,102 +1212,114 @@ e.g. for constructors.
 #+end_src
 * TODO COMMENT Database Integration and the Desist Sub-language
 * The Matter of Implementation
-This is the overall context-free grammar for Cease:
-
-~cease ::= program | package~
+The Cease compiler parses files using the recursive descend algorithm (with an occasional 1-lookahead). This
+is the overall context-free grammar for Cease: ~cease ::= program | package~
 
 ~program~ is for code files, ~package~ is for the =package.stop= file.
-** Statement and Expression Syntax
+
 #+begin_src text
-  program             ::= use* ( typeDef | struct | enum | interface | assignment | implementation )*
+  cease               := packageManifest | program
 
-  use                 ::= 'use ( useDirect | useNamedPkg ) ';'
-  useDirect           ::= literal ( '/' literal )* ('*' | literal+ | Literal+ | namedSymbol+ )?
-  useNamedPkg         ::= literal '=' literal ( '/' literal )*
-  namedSymbol         ::= ( literal '=' ( literal | Literal ) ',' )* literal '=' ( literal | Literal ) ','?
+  packageManifest     := docBlock? 'package' packageName ';' ( docBlock? 'pkg'? exportType | exportInterface | exportFunc | exportProperty ';' )*
+  exportType          := 'type' ( literal | Literal )
+  exportInterface     := 'interface' Literal
+  exportFunc          := 'fn' literal
+  exportProperty      := 'prop' literal
 
-  implementation      ::= implPart? generics? pipePayloadPart? literal ( ':::' | '::' argumentsPart? '->' returnsPart ':' ) operation* procedureEnd ';'
-  implPart            ::= 'default'? 'impl' packageLiteral constraints?
-  pipePayloadPart     ::= bareType constraints? ( '|' | '|>' )
-  argumentsPart       ::= ( argPart ',' )* ( argPart ','? )?
-  returnsPart         ::= ( retPart ',' )* ( retPart? ','? )?
-  argPart             ::= literal+ ':' bareType constraints?
-  retPart             ::= (literal ':')? bareType constraints?
+  program             := docBlock? use* statement*
 
-  operation           ::= ( expression | assignment ) ';'
-  terminator          ::= terminatorPart ( expression ',' )* ( expression ','? )?
-  terminatorPart      ::= 'yield' | 'cascade' | 'loop' | 'break' | 'return'
-  procedureEnd        ::= 'return' ( expression ',' )* ( expression ','? )?
+  use                 := 'use' ( (literal '=' packageName) | (packageName ( '*' | useSymbols )) ) ';'
+  useSymbols          := ( useNamed ',' )* useNamed ','?
+  useNamed            := ( literal '=' )? ( literal | Literal )
 
-  assignment          ::= valueSetPart | ptrSetPart
-  valueSetPart        ::= ( assignPart access+ ',' )* assignPart access+ '=' ( expression ',' )* expression
-  ptrSetPart          ::= 'old' access '<-' expression
-  assignPart          ::= 'new' | 'old' | 'heap' | 'const'
+  statement           := docBlock? genericDeclaration? ( 'pkg' | 'pub' )? ( typeDef | struct | enum | interface | fileAssignment | implementation )
 
-  enum                ::= generics? 'enum' Literal constraints? '{' enumField+ '}'
-  enumField           ::= literal ( '{' ( '_' | literal ) ':' bareType constraints? ',' '}' )? ','
+  typeDef             := typeKind Literal constraints? annotatedType
+  typeKind            := 'type' | 'alias' | 'prop'
 
-  struct              ::= generics? 'struct' Literal constraints? '{' structField+ '}'
-  structField         ::= 'sec'? literal ':' bareType constraints? ','
+  struct              := 'struct' Literal constraints? '{' ( structField ',' )* '}'
+  structField         := ( 'pkg' | 'sec' )? literal annotatedType
 
-  typeDef             ::= typeKind literal constraints? bareType constraints?
-  typeKind            ::= 'prop' | 'type' | 'alias'
+  enum                := 'enum' Literal constraints? '{' (docBlock? enumField ',' )+ '}'
+  enumField           := literal enumValueValue?
+  enumValueValue    := '{' docBlock? ( ( '_' ':' annotatedType ) | ( literal ':' annotatedType ',' )+ ) '}'
 
-  interface           ::= generics? 'interface' Literal constraints? '{' interfacePipe* '}'
-  interfacePipe       ::= 'default'? annotation* 'Self' ( '|' | '|>' ) literal '::' argumentsPart? ( '->' returnsPart )? ';'
+  interface           := 'interface' Literal constraints? '{' ( docBlock? interfacePipe ',' )* '}'
+  interfacePipe       := 'default'? ('sec' | 'pkg') typeAnnotation ( '|' | '|>' ) literal functionSignature ';'
 
-  expression          ::= ( call | procedureEnd | block | closureDef ) ';'
+  fileAssignment      := ( 'heap' | 'new' | 'const' ) literal '=' expression;
 
-  call                ::= ( pipeCall | funcCall ) '___'? ( '?' string )?
-  pipeCall            ::= equality ( ('|' | '|>') packageLiteral callArgumentsPart? )*
-  funcCall            ::= packageLiteral '$' callArgumentsPart?
-  callArgumentsPart   ::= ( equality+ | structExpansion  )
-  structExpansion     ::= '<<' ( literal ':' call ',' )* literal ':' call ','? '>>'
-  closureDef          ::= closureType embedded
-  closureType         ::= '(' argumentsPart? ') ( '~>' returnsPart )?
+  implementation      := ( 'default'? 'impl' packageLiteral constraints? )? pipeDef
+  pipeDef             := ('pkg' | 'pub') ( annotatedType ( '|' | '|>' ) )? functionDef
+  functionDef         := literal (':::' operation* funcEnd) | ( functionSignature ('::' operation* funcEnd) | ('=' operation) )
+  functionSignature   := '::' arguments? ( '->' returns )?
+  arguments           := ( literal+ ':' annotatedType ',' )* literal+ ':' annotatedType ','? 
+  returns             := ( (literal+ ':')? annotatedType ',' )* (literal+ ':')? annotatedType ','?
 
-  block               ::= if | while | for | switch | case
-  if                  ::= 'if' equality ':' operation* terminator ( ';' 'else' 'if' equality ':' operation* terminator )* ( ';' 'else' equality ':' operation* terminator )?
-  while               ::= 'while' equality ':' operation* terminator
-  for                 ::= 'for' ( (literal ',')* literal ','? 'in' )? equality ':' operation* terminator
-  switch              ::= 'switch' equality '<<' switchCase+ '>>'
-  switchCase          ::= matchVariant ':' operation* terminator
-  matchVariant        ::= '--' ( '(' packageLiteral ')' )? literal matchExpansion?
-  matchExpansion      ::= '<<' ( '_' ':' call | ( (literal ':' call ',')* literal ':' call ','? ) ) '>>'
-  case                ::= 'case' matchVariant '=' value ':' operation* terminator
+  closureSignature    := '/' closureArguments '\' closureReturn?
+  closureArguments    := ( (literal+ ':')? annotatedType ',' )+ ( (literal+ ':')? annotatedType ','? )?
+  closureReturn       := '~>' ( annotatedType | '(' ( (literal ':')? annotatedType ',')* (literal ':')? annotatedType ','? ')' )
 
-  equality            ::= comparison ( ('==' | '!=') comparison )?
-  comparison          ::= logic ( ('<' | '>' | '<=' | '>=') logic )?
-  logic               ::= sum ( ('and' | 'nand' | 'or' | 'xor') sum )*
-  sum                 ::= product ( ('+' | '-') product )*
-  product             ::= value ( ('*' | '/') value )*
-  value               ::= unary | variant
-  variant             ::= '--' ( '(' packageLiteral ')' )? Literal structExpansion?
-  unary               ::= ( '-' | 'not' | '&' | '*' )? access
-  access              ::= base ( (':>' | '.' | '=>') base )*
+  operation           := ( assignment | expression ) ';'
+  funcEnd             := 'return' ( value ',' )* ( value ','? )? ';'
 
-  base                ::= literal | Literal | builtin | embedded | '(' expression ')'
-  builtin             ::= number | string | char | boolean | range | array | 'Embedded' | 'Program' | 'void'
-  range               ::= '((' (packageLiteral | number)? '..' '<'? (packageLiteral | number) '))'
-  array               ::= '[[' ( expression ',' )* expression ','? ']]'
-  embedded            ::= ( '{' operation* procedureEnd ';' '}' ) | ( prodecureEnd )
+  assignment          := ( valueAssign | pointerAssign | constantAssign ) expression
+  constantAssign      := 'const' literal (':' annotatedType)? '='
+  valueAssign         := ( assignKind access  (':' annotatedType)? ',' )* assignKind access  (':' annotatedType)? ','? '='
+  assignKind          := 'new' | 'old' | 'heap' | 'point'
 
-  bareType            ::= annotation* hint? packageLiteral
-  constraints         ::= '<' ( bareType ',' )* bareType ','? '>'
-  annotation          ::= 'into' | 'fun' | 'may' | 'itr' | 'err' | 'ark' | 'ptr' | 'mut' | 'ref' | '=' | '>' | '?' | '>>' | '!' | '^' | '~' | '*' | '&' | '...'
-  hint                ::= '_' | '#' | '@' | '%'
-  packageLiteral      ::= ( literal ':>' )* ( Literal | literal )
-  generics            ::= '[' ( Literal ':' bareType constraints? ',' )* Literal ':' bareType constraints? ','? ']'
-#+end_src
-** Package File Syntax
-#+begin_src text
-  package         ::= packageName ';' ( (exportType | exportInterface | exportFunc | exportProperty) ';' )*
+  expression          := block | call | closureDef | reflect
 
-  packageName     ::= 'package' literal ( '/' literal )*
-  exportType      ::= 'type' ( literal | Literal )
-  exportInterface ::= 'interface' Literal
-  exportFunc      ::= 'fn' literal
-  exportProperty  ::= 'prop' literal
+  reflect             := '\\' packageLiteral
+
+  closureDef          := '/' ( closureDefArgs ',' )* ( closureDefArrgs ','? )? '\' closureReturn? closureBody
+  closureDefArgs      := literal ( ':' annotatedType )?
+  closureBody         := call | scope
+  scope               := '{' operation* funcEnd '}'
+
+  block               := if | while | for | switch | case
+  blockTerminator     := ( 'return' | 'yeild' | 'loop' | 'break' ) ( expression ',' )* ( expression ','? )?
+  if                  := 'if' equality ':' operation* blockTerminator  ( ';' 'else' 'if' equality ':' operation* blockTerminator )* ( ';' 'else' ':' operation* blockTerminator)?
+  while               := 'while' equality ':' operation* blockTerminator
+  for                 := 'for' ( (literal ',')* literal ','? 'in' )? access ':' operation* blockTerminator
+  switch              := 'switch' equality '<<' switchCase+ '>>'
+  switchCase          :=  matchVariant ':' operation* blockTerminator ';'
+  matchVariant        := access | enumLiteral
+  case                := 'case' access 'is' matchVariant ':' operation* blockTerminator
+  enumLiteral         := '--' ( '(' packageLiteral ')' )? literal ( '<<' ( literal (':' literal)? ',' )* literal (':' literal)? ','? '>>' )?
+
+  call                := value ( funcCall | pipeCall | partialPipeCall )?
+  funcCall            := ('$' | '|:') funcCallArgs  '___'? ( '?' string )
+  pipeCall            := ( ('|' | '|>') packageLiteral funcCallArgs  '___'? ( '?' string ) )+
+  partialPipeCall     := ':|' packageLiteral  '___'? ( '?' string )
+  funcCallArgs        := ( structLiteral | ( (literal (':' call)? ',')* literal (':' call)? ','? ) )?
+
+  value               := enumValue | equality
+  enumValue           := '--' ( '(' packageLiteral ')' )? literal ( '<<' ( call | ( (literal (':' call)? ',')* literal (':' call)? ','? )* ) '>>' )?
+  equality            := comparison ( ('==' | '!=') comparison )?
+  comparison          := logic ( ('<' | '>' | '<=' | '>=') logic )?
+  logic               := sum ( ('and' | 'nand' | 'or' | 'xor') sum )*
+  sum                 := product ( ('+' | '-') product )*
+  product             := unary ( ('*' | '/') unary )*
+  unary               := ( '-' | 'not' | '&' | '*' )? acces
+  access              := base ( (':>' | '.' | '=>') (literal | Literal) )*
+
+  base                := literal | Literal | builtin | range | array | embedded | '(' expression ')'
+  builtin             := string | number | char | boolean  | 'Embedded' | 'Program' | 'void' | 'self' | 'Self' | 'error'
+  embedded            := ( '{{' operation* funcEnd '}}' ) | ( 'return' ( expression ',' )* ( expression ','? )? )
+  range               := '((' (packageLiteral | number)? '..' '<'? (packageLiteral | number) '))'
+  array               := '[[' ( expression ',' )* expression ','? ']]'
+
+  docBlock            := ^ '===' .* '===' $
+  packageLiteral      := ( literal ':>' )* ( literal | Literal )
+  packageName         := literal ( '/' literal )*
+  constraints         := '<' ( annotatedType ',' )* annotatedType ','? '>'
+  typeHint            := '_' | '#' | '@' | '%'
+  typeAnnotation      := 'into' | 'fun' | 'may' | 'itr' | 'err' | 'ark' | 'ptr' | 'mut' | 'ref' | '=' | '>' | '?' | '>>' | '!' | '^' | '~' | '*' | '&' | '...'
+  constrainedType     := ( typeHint? packageLiteral constraints? ) | closureSignature
+  annotatedType       := typeAnnotation? constrainedType
+  genericDeclaration  := '[' ( Literal ':' '_' packageLiteral ',' )* Literal ':' '_' packageLiteral ','? ']'
+  structLiteral       := '<<' ( literal (':' call)? ',' )* ( literal (':' call)? ','? )? '>>'
 #+end_src
 * COMMENT File config
 #  LocalWords:  config unfontified centric untyped Json monadic struct async Structs Enums src pointerVar
